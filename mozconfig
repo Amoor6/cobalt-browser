@@ -1,0 +1,15 @@
+# Build with: MOZCONFIG=cobalt/mozconfig ./mach build
+
+. $topsrcdir/browser/config/mozconfig
+
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-cobalt
+
+ac_add_options --with-branding=browser/branding/cobalt
+ac_add_options --enable-cobalt
+ac_add_options --with-app-basename=Cobalt
+ac_add_options --with-distribution-id=cobalt
+ac_add_options --enable-update-channel=cobalt
+ac_add_options --disable-updater
+
+export MOZ_APP_NAME=cobalt
+export MOZ_APP_REMOTINGNAME=cobalt

@@ -1,0 +1,1342 @@
+From 41ee12104d68970e420144018326209a9d537b42 Mon Sep 17 00:00:00 2001
+From: Amoor <amoor6navasartian@gmail.com>
+Date: Sat, 15 Aug 2026 10:36:02 +0330
+Subject: [PATCH 1/2] Improve Network Monitor request inspection and status
+ colors
+
+---
+ devtools/client/locales/en-US/netmonitor.ftl  |  14 ++
+ .../src/assets/styles/NetworkDetailsBar.css   |  92 +++++++++++++
+ .../src/assets/styles/RequestList.css         |  11 ++
+ .../src/assets/styles/StatusCode.css          |   8 ++
+ .../netmonitor/src/assets/styles/Toolbar.css  |  12 ++
+ .../src/assets/styles/variables.css           |  45 ++++++
+ .../netmonitor/src/components/TabboxPanel.js  | 105 +++++++-------
+ .../request-details/NetworkDetailsBar.js      |  72 +++++++---
+ .../request-details/PropertiesView.js         |   1 +
+ .../request-details/RequestPanel.js           | 121 ++++++++++++++--
+ .../test/browser_net_offline_mode.js          | 129 +++++++++++++++++-
+ .../browser_net_post-data-json-payloads.js    |  21 ++-
+ .../test/html_post-json-test-page.html        |   5 +-
+ .../client/shared/components/tabs/Tabs.css    |  11 ++
+ devtools/client/themes/variables.css          | 101 ++++++++++++++
+ .../network-monitor/network-event-actor.js    |   6 +-
+ .../network-observer/NetworkObserver.sys.mjs  |  64 +++++++--
+ 17 files changed, 720 insertions(+), 98 deletions(-)
+
+diff --git a/devtools/client/locales/en-US/netmonitor.ftl b/devtools/client/locales/en-US/netmonitor.ftl
+index abb431156b93..5b1d7868651d 100644
+--- a/devtools/client/locales/en-US/netmonitor.ftl
++++ b/devtools/client/locales/en-US/netmonitor.ftl
+@@ -39,3 +39,17 @@ network-menu-summary-tooltip-transferred =
+ network-menu-summary-finish = Finish: { $formattedTime }
+ network-menu-summary-tooltip-finish =
+     .title = Total time needed to load all requests
++
++## Strings used in the request details pane
++
++netmonitor-details-tab-payload = Payload
++netmonitor-details-tab-timing = Timing
++netmonitor-request-summary-failed = Failed
++netmonitor-request-summary-copy-url = Copy URL
++netmonitor-payload-copy-payload = Copy payload
++netmonitor-payload-copy-json = Copy JSON
++netmonitor-payload-expand-all = Expand all
++netmonitor-payload-collapse-all = Collapse all
++netmonitor-payload-no-body = No request body was sent.
++netmonitor-payload-empty-body = The request body is empty.
++netmonitor-payload-truncated = The request body was truncated at the configured capture limit. Use the Raw view to inspect the captured portion.
+diff --git a/devtools/client/netmonitor/src/assets/styles/NetworkDetailsBar.css b/devtools/client/netmonitor/src/assets/styles/NetworkDetailsBar.css
+index 058149750bb2..a99eb6e8dc8e 100644
+--- a/devtools/client/netmonitor/src/assets/styles/NetworkDetailsBar.css
++++ b/devtools/client/netmonitor/src/assets/styles/NetworkDetailsBar.css
+@@ -8,6 +8,98 @@
+   width: 100%;
+   height: 100%;
+   overflow: hidden;
++  display: flex;
++  flex-direction: column;
++  background: var(--request-details-background);
++}
++
++.network-monitor .network-details-bar > .tabs,
++.network-monitor .network-details-bar > .custom-request-panel {
++  min-height: 0;
++  flex: 1;
++}
++
++.network-monitor .request-summary {
++  min-height: 30px;
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  padding-inline: 8px;
++  border-bottom: 1px solid var(--theme-emphasized-splitter-color);
++  background: var(--request-summary-background);
++  color: var(--request-summary-color);
++  font-size: 12px;
++}
++
++.network-monitor .request-summary-method,
++.network-monitor .request-summary-status {
++  flex: none;
++  font-family: var(--monospace-font-family);
++  font-weight: 600;
++}
++
++.network-monitor .request-summary-status.failed {
++  color: var(--request-summary-error-color);
++}
++
++.network-monitor .request-summary-url {
++  min-width: 0;
++  flex: 1;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  direction: ltr;
++  text-align: start;
++  unicode-bidi: plaintext;
++}
++
++.network-monitor .request-summary-copy-url,
++.network-monitor .request-payload-actions .devtools-button {
++  width: auto;
++  min-width: auto;
++  min-block-size: 24px;
++  padding-inline: 6px;
++  white-space: nowrap;
++  font-size: 12px;
++}
++
++.network-monitor #request-panel .devtools-input-toolbar {
++  height: auto;
++  min-height: calc(var(--theme-toolbar-height) + 3px);
++  flex-wrap: wrap;
++}
++
++@media (forced-colors), (prefers-contrast) {
++  .network-monitor .request-summary-copy-url,
++  .network-monitor .request-payload-actions .devtools-button {
++    border: 1px solid currentColor;
++  }
++}
++
++.network-monitor .request-payload-actions {
++  display: flex;
++  align-items: center;
++  gap: 2px;
++  margin-inline-start: auto;
++  flex-wrap: wrap;
++}
++
++@media (max-width: 520px) {
++  .network-monitor .request-summary {
++    flex-wrap: wrap;
++    gap: 4px 8px;
++    padding-block: 4px;
++  }
++
++  .network-monitor .request-summary-url {
++    order: 3;
++    flex-basis: calc(100% - 80px);
++  }
++
++  .network-monitor .request-payload-actions {
++    flex-basis: 100%;
++    margin-inline-start: 0;
++  }
+ }
+ 
+ .network-monitor .panel-container {
+diff --git a/devtools/client/netmonitor/src/assets/styles/RequestList.css b/devtools/client/netmonitor/src/assets/styles/RequestList.css
+index 67ffa4f44951..930b4585fa05 100644
+--- a/devtools/client/netmonitor/src/assets/styles/RequestList.css
++++ b/devtools/client/netmonitor/src/assets/styles/RequestList.css
+@@ -630,6 +630,17 @@
+   outline: none;
+ }
+ 
++@media -moz-pref("cobalt.ui.enabled") {
++  .request-list-item.selected > .requests-list-column:first-child {
++    border-inline-start: 2px solid var(--theme-selected-activity-color);
++  }
++
++  .request-list-item:focus-visible {
++    outline: var(--theme-focus-outline);
++    outline-offset: -2px;
++  }
++}
++
+ .theme-light {
+   --network-initiator-line-color: var(--theme-highlight-blue);
+   --network-initiator-color: var(--theme-highlight-purple);
+diff --git a/devtools/client/netmonitor/src/assets/styles/StatusCode.css b/devtools/client/netmonitor/src/assets/styles/StatusCode.css
+index 712dcab0fc39..2c29112222be 100644
+--- a/devtools/client/netmonitor/src/assets/styles/StatusCode.css
++++ b/devtools/client/netmonitor/src/assets/styles/StatusCode.css
+@@ -32,6 +32,10 @@
+   background-color: var(--status-code-color-2xx);
+ }
+ 
++.status-code[data-code="204"] {
++  background-color: var(--status-code-color-204);
++}
++
+ /* 3xx are redirect http status, "cached" status code requests are read from
+    local cache (in a sense redirected to local cache) */
+ .status-code[data-code^="3"] {
+@@ -94,6 +98,10 @@
+   color: var(--status-code-color-2xx);
+ }
+ 
++.headers-overview .summary .status[data-code="204"] {
++  color: var(--status-code-color-204);
++}
++
+ .headers-overview .summary .status[data-code^="3"] {
+   color: inherit;
+ }
+diff --git a/devtools/client/netmonitor/src/assets/styles/Toolbar.css b/devtools/client/netmonitor/src/assets/styles/Toolbar.css
+index 3d238d9b8735..4b1cbffa44da 100644
+--- a/devtools/client/netmonitor/src/assets/styles/Toolbar.css
++++ b/devtools/client/netmonitor/src/assets/styles/Toolbar.css
+@@ -31,6 +31,18 @@
+   background-image: url("chrome://devtools/content/netmonitor/src/assets/icons/play.svg");
+ }
+ 
++@media -moz-pref("cobalt.ui.enabled") and (not (forced-colors)) {
++  .devtools-button.requests-list-pause-button:not([aria-pressed="true"]) {
++    box-shadow: inset 0 -2px var(--theme-recording-activity-color);
++  }
++}
++
++@media -moz-pref("cobalt.ui.enabled") and (forced-colors) {
++  .devtools-button.requests-list-pause-button:not([aria-pressed="true"]) {
++    border-block-end: 2px solid var(--theme-recording-activity-color);
++  }
++}
++
+ /* New HTTP Custom Request button */
+ .devtools-button.devtools-http-custom-request-icon::before {
+   background-image: url("chrome://devtools/skin/images/add.svg");
+diff --git a/devtools/client/netmonitor/src/assets/styles/variables.css b/devtools/client/netmonitor/src/assets/styles/variables.css
+index d12f63ba6a73..50643b0ebb15 100644
+--- a/devtools/client/netmonitor/src/assets/styles/variables.css
++++ b/devtools/client/netmonitor/src/assets/styles/variables.css
+@@ -7,6 +7,7 @@
+   /* HTTP status codes */
+   --status-code-color-1xx: var(--theme-highlight-blue);
+   --status-code-color-2xx: var(--theme-highlight-green);
++  --status-code-color-204: var(--theme-highlight-green);
+   --status-code-color-4xx: var(--theme-highlight-pink);
+   --status-code-color-5xx: var(--theme-highlight-red);
+   --status-code-color-redirect-or-cache: transparent;
+@@ -43,6 +44,11 @@
+   --timing-server-color-3: light-dark(rgba(233, 236, 130, 0.8), rgba(234, 239, 73, 0.8)); /* yellow */
+   --timing-server-color-total: light-dark(rgba(186, 90, 140, 0.8), rgba(186, 74, 133, 0.8)); /* pink */
+ 
++  --request-details-background: var(--theme-sidebar-background);
++  --request-summary-background: var(--theme-body-emphasized-background);
++  --request-summary-color: var(--theme-body-color);
++  --request-summary-error-color: var(--theme-error-color);
++
+   &[forced-colors-active] {
+     --timing-marker-color-opacity: 1;
+ 
+@@ -58,5 +64,44 @@
+     --timing-server-color-2: var(--theme-highlight-purple);
+     --timing-server-color-3: var(--theme-highlight-yellow);
+     --timing-server-color-total: var(--theme-highlight-pink);
++    --request-details-background: Canvas;
++    --request-summary-background: Canvas;
++    --request-summary-color: CanvasText;
++    --request-summary-error-color: CanvasText;
++  }
++
++  @media -moz-pref("cobalt.ui.enabled") and (not (forced-colors)) {
++    --table-splitter-color: light-dark(#cbd5df, #35465a);
++    --table-zebra-inline-icons-background: light-dark(#f1f5f9, #1b2633);
++    --table-selection-background-hover: light-dark(#e2ebf5, #27384b);
++    --table-selection-inline-icons-background-hover: light-dark(#e2ebf5, #27384b);
++    --timing-dns-color: light-dark(rgb(94 84 139 / 80%), rgb(167 153 213 / 80%));
++    --timing-ssl-color: light-dark(rgb(153 98 45 / 80%), rgb(223 163 105 / 80%));
++    --timing-connect-color: light-dark(rgb(185 130 58 / 80%), rgb(226 184 104 / 80%));
++    --timing-send-color: light-dark(rgb(35 104 189 / 80%), rgb(90 157 232 / 80%));
++    --timing-wait-color: light-dark(rgb(83 112 142 / 80%), rgb(130 158 187 / 80%));
++    --timing-receive-color: light-dark(rgb(20 122 115 / 80%), rgb(84 197 184 / 80%));
++    --timing-server-color-1: light-dark(rgb(20 122 115 / 80%), rgb(84 197 184 / 80%));
++    --timing-server-color-2: light-dark(rgb(102 90 150 / 80%), rgb(177 164 220 / 80%));
++    --timing-server-color-3: light-dark(rgb(138 103 15 / 80%), rgb(228 195 107 / 80%));
++    --timing-server-color-total: light-dark(rgb(143 83 110 / 80%), rgb(217 154 180 / 80%));
++  }
++
++  @media -moz-pref("cobalt.ui.enabled") {
++    --devtools-splitter-top-width: 3px;
++    --devtools-splitter-bottom-width: 3px;
++    --devtools-splitter-inline-start-width: 2px;
++    --devtools-splitter-inline-end-width: 6px;
++  }
++
++  @media -moz-pref("cobalt.ui.enabled") and -moz-pref("cobalt.ui.system-accent.enabled") and (not (forced-colors)) {
++    --status-code-color-204: light-dark(#087d76, #61d2c4);
++    --status-code-color-4xx: light-dark(#b4233a, #ff8a98);
++    --status-code-color-5xx: light-dark(#a33b12, #ff9b68);
++    --table-splitter-color: ButtonBorder;
++    --table-zebra-inline-icons-background: color-mix(in srgb, AccentColor 4%, Canvas);
++    --table-selection-background-hover: color-mix(in srgb, AccentColor 14%, Canvas);
++    --table-selection-inline-icons-background-hover: color-mix(in srgb, AccentColor 14%, Canvas);
++    --timing-send-color: color-mix(in srgb, AccentColor 80%, transparent);
+   }
+ }
+diff --git a/devtools/client/netmonitor/src/components/TabboxPanel.js b/devtools/client/netmonitor/src/components/TabboxPanel.js
+index c15fd7f276de..18e5bee0b20e 100644
+--- a/devtools/client/netmonitor/src/components/TabboxPanel.js
++++ b/devtools/client/netmonitor/src/components/TabboxPanel.js
+@@ -9,6 +9,7 @@ const {
+   createFactory,
+ } = require("resource://devtools/client/shared/vendor/react.mjs");
+ const PropTypes = require("resource://devtools/client/shared/vendor/react-prop-types.mjs");
++const FluentReact = require("resource://devtools/client/shared/vendor/fluent-react.js");
+ const {
+   connect,
+ } = require("resource://devtools/client/shared/vendor/react-redux.js");
+@@ -61,11 +62,9 @@ const ALL_TABS_MENU_BUTTON_TOOLTIP = L10N.getStr("allTabsMenuButton.tooltip");
+ const CACHE_TITLE = L10N.getStr("netmonitor.tab.cache");
+ const COOKIES_TITLE = L10N.getStr("netmonitor.tab.cookies");
+ const HEADERS_TITLE = L10N.getStr("netmonitor.tab.headers");
+-const REQUEST_TITLE = L10N.getStr("netmonitor.tab.request");
+ const RESPONSE_TITLE = L10N.getStr("netmonitor.tab.response");
+ const SECURITY_TITLE = L10N.getStr("netmonitor.tab.security");
+ const STACK_TRACE_TITLE = L10N.getStr("netmonitor.tab.stackTrace");
+-const TIMINGS_TITLE = L10N.getStr("netmonitor.tab.timings");
+ 
+ /**
+  * Tabbox panel component
+@@ -87,6 +86,7 @@ class TabboxPanel extends Component {
+       showMessagesView: PropTypes.bool,
+       targetSearchResult: PropTypes.object,
+       defaultRawResponse: PropTypes.bool,
++      getString: PropTypes.func.isRequired,
+       setDefaultRawResponse: PropTypes.func,
+       isOverridden: PropTypes.bool,
+       overriddenUrl: PropTypes.string,
+@@ -126,6 +126,7 @@ class TabboxPanel extends Component {
+       hideToggleButton,
+       openLink,
+       defaultRawResponse,
++      getString,
+       isOverridden,
+       overriddenUrl,
+       request,
+@@ -144,6 +145,8 @@ class TabboxPanel extends Component {
+     const isSse = request.isEventStream;
+ 
+     const showMessagesView = (isWs || isSse) && this.props.showMessagesView;
++    const payloadTitle = getString("netmonitor-details-tab-payload");
++    const timingTitle = getString("netmonitor-details-tab-timing");
+     return Tabbar(
+       {
+         activeTabId,
+@@ -175,23 +178,10 @@ class TabboxPanel extends Component {
+           targetSearchResult,
+         })
+       ),
+-      TabPanel(
+-        {
+-          id: PANELS.COOKIES,
+-          title: COOKIES_TITLE,
+-          className: "panel-with-code",
+-        },
+-        CookiesPanel({
+-          connector,
+-          openLink,
+-          request,
+-          targetSearchResult,
+-        })
+-      ),
+       TabPanel(
+         {
+           id: PANELS.REQUEST,
+-          title: REQUEST_TITLE,
++          title: payloadTitle,
+           className: "panel-with-code",
+         },
+         RequestPanel({
+@@ -225,33 +215,29 @@ class TabboxPanel extends Component {
+           setDefaultRawResponse,
+         })
+       ),
+-      (request.fromCache || request.status == "304") &&
+-        TabPanel(
+-          {
+-            id: PANELS.CACHE,
+-            title: CACHE_TITLE,
+-          },
+-          CachePanel({ request, openLink, connector })
+-        ),
+       TabPanel(
+         {
+           id: PANELS.TIMINGS,
+-          title: TIMINGS_TITLE,
++          title: timingTitle,
+         },
+         TimingsPanel({
+           connector,
+           request,
+         })
+       ),
+-      request.cause?.stacktraceAvailable &&
+-        TabPanel(
+-          {
+-            id: PANELS.STACK_TRACE,
+-            title: STACK_TRACE_TITLE,
+-            className: "panel-with-code",
+-          },
+-          StackTracePanel({ connector, openLink, request, sourceMapURLService })
+-        ),
++      TabPanel(
++        {
++          id: PANELS.COOKIES,
++          title: COOKIES_TITLE,
++          className: "panel-with-code",
++        },
++        CookiesPanel({
++          connector,
++          openLink,
++          request,
++          targetSearchResult,
++        })
++      ),
+       request.securityState &&
+         request.securityState !== "insecure" &&
+         TabPanel(
+@@ -264,28 +250,47 @@ class TabboxPanel extends Component {
+             openLink,
+             request,
+           })
++        ),
++      request.cause?.stacktraceAvailable &&
++        TabPanel(
++          {
++            id: PANELS.STACK_TRACE,
++            title: STACK_TRACE_TITLE,
++            className: "panel-with-code",
++          },
++          StackTracePanel({ connector, openLink, request, sourceMapURLService })
++        ),
++      (request.fromCache || request.status == "304") &&
++        TabPanel(
++          {
++            id: PANELS.CACHE,
++            title: CACHE_TITLE,
++          },
++          CachePanel({ request, openLink, connector })
+         )
+     );
+   }
+ }
+ 
+ module.exports = {
+-  ConnectedTabboxPanel: connect(
+-    (state, props) => {
+-      const overriddenUrl = getOverriddenUrl(
+-        state,
+-        props.request.urlDetails?.url
+-      );
+-      return {
+-        isOverridden: !!overriddenUrl,
+-        overriddenUrl,
+-      };
+-    },
+-    {},
+-    undefined,
+-    { storeKey: "toolbox-store" }
+-  )(TabboxPanel),
++  ConnectedTabboxPanel: FluentReact.withLocalization(
++    connect(
++      (state, props) => {
++        const overriddenUrl = getOverriddenUrl(
++          state,
++          props.request.urlDetails?.url
++        );
++        return {
++          isOverridden: !!overriddenUrl,
++          overriddenUrl,
++        };
++      },
++      {},
++      undefined,
++      { storeKey: "toolbox-store" }
++    )(TabboxPanel)
++  ),
+   // Export the non-connected variant of the component for the browser console
+   // which might not have toolbox store available.
+-  TabboxPanel,
++  TabboxPanel: FluentReact.withLocalization(TabboxPanel),
+ };
+diff --git a/devtools/client/netmonitor/src/components/request-details/NetworkDetailsBar.js b/devtools/client/netmonitor/src/components/request-details/NetworkDetailsBar.js
+index 756e4030260f..8fe530d339d2 100644
+--- a/devtools/client/netmonitor/src/components/request-details/NetworkDetailsBar.js
++++ b/devtools/client/netmonitor/src/components/request-details/NetworkDetailsBar.js
+@@ -8,6 +8,7 @@ const {
+   createFactory,
+ } = require("resource://devtools/client/shared/vendor/react.mjs");
+ const PropTypes = require("resource://devtools/client/shared/vendor/react-prop-types.mjs");
++const FluentReact = require("resource://devtools/client/shared/vendor/fluent-react.js");
+ const dom = require("resource://devtools/client/shared/vendor/react-dom-factories.js");
+ const {
+   connect,
+@@ -17,6 +18,13 @@ const {
+   getSelectedRequest,
+ } = require("resource://devtools/client/netmonitor/src/selectors/index.js");
+ 
++loader.lazyRequireGetter(
++  this,
++  "copyString",
++  "resource://devtools/shared/platform/clipboard.js",
++  true
++);
++
+ // Components
+ loader.lazyGetter(this, "CustomRequestPanel", function () {
+   return createFactory(
+@@ -30,7 +38,7 @@ loader.lazyGetter(this, "TabboxPanel", function () {
+   );
+ });
+ 
+-const { div } = dom;
++const { button, div, span } = dom;
+ 
+ /**
+  * Network details panel component
+@@ -48,6 +56,7 @@ function NetworkDetailsBar({
+   targetSearchResult,
+   defaultRawResponse,
+   setDefaultRawResponse,
++  getString,
+ }) {
+   if (!request) {
+     return null;
+@@ -56,9 +65,35 @@ function NetworkDetailsBar({
+   const newEditAndResendPref = Services.prefs.getBoolPref(
+     "devtools.netmonitor.features.newEditAndResend"
+   );
++  const status = request.status
++    ? `${request.status} ${request.statusText || ""}`.trim()
++    : getString("netmonitor-request-summary-failed");
++  const copyURLLabel = getString("netmonitor-request-summary-copy-url");
+ 
+   return div(
+     { className: "network-details-bar" },
++    div(
++      { className: "request-summary" },
++      span({ className: "request-summary-method" }, request.method),
++      span(
++        {
++          className: `request-summary-status${request.status ? "" : " failed"}`,
++        },
++        status
++      ),
++      span(
++        { className: "request-summary-url", title: request.url },
++        request.url
++      ),
++      button(
++        {
++          className: "devtools-button request-summary-copy-url",
++          onClick: () => copyString(request.url),
++          type: "button",
++        },
++        copyURLLabel
++      )
++    ),
+     request.isCustom && !newEditAndResendPref
+       ? CustomRequestPanel({
+           connector,
+@@ -97,21 +132,24 @@ NetworkDetailsBar.propTypes = {
+   targetSearchResult: PropTypes.object,
+   defaultRawResponse: PropTypes.bool,
+   setDefaultRawResponse: PropTypes.func,
++  getString: PropTypes.func.isRequired,
+ };
+ 
+-module.exports = connect(
+-  state => ({
+-    activeTabId: state.ui.detailsPanelSelectedTab,
+-    defaultRawResponse: state.ui.defaultRawResponse,
+-    request: getSelectedRequest(state),
+-    targetSearchResult: state.search.targetSearchResult,
+-  }),
+-  dispatch => ({
+-    cloneSelectedRequest: () => dispatch(Actions.cloneSelectedRequest()),
+-    selectTab: tabId => dispatch(Actions.selectDetailsPanelTab(tabId)),
+-    toggleNetworkDetails: () => dispatch(Actions.toggleNetworkDetails()),
+-    openNetworkDetails: open => dispatch(Actions.openNetworkDetails(open)),
+-    setDefaultRawResponse: open =>
+-      dispatch(Actions.setDefaultRawResponse(open)),
+-  })
+-)(NetworkDetailsBar);
++module.exports = FluentReact.withLocalization(
++  connect(
++    state => ({
++      activeTabId: state.ui.detailsPanelSelectedTab,
++      defaultRawResponse: state.ui.defaultRawResponse,
++      request: getSelectedRequest(state),
++      targetSearchResult: state.search.targetSearchResult,
++    }),
++    dispatch => ({
++      cloneSelectedRequest: () => dispatch(Actions.cloneSelectedRequest()),
++      selectTab: tabId => dispatch(Actions.selectDetailsPanelTab(tabId)),
++      toggleNetworkDetails: () => dispatch(Actions.toggleNetworkDetails()),
++      openNetworkDetails: open => dispatch(Actions.openNetworkDetails(open)),
++      setDefaultRawResponse: open =>
++        dispatch(Actions.setDefaultRawResponse(open)),
++    })
++  )(NetworkDetailsBar)
++);
+diff --git a/devtools/client/netmonitor/src/components/request-details/PropertiesView.js b/devtools/client/netmonitor/src/components/request-details/PropertiesView.js
+index a48392fd5507..2a458e6f2a4f 100644
+--- a/devtools/client/netmonitor/src/components/request-details/PropertiesView.js
++++ b/devtools/client/netmonitor/src/components/request-details/PropertiesView.js
+@@ -105,6 +105,7 @@ class PropertiesView extends Component {
+   shouldComponentUpdate(nextProps) {
+     return (
+       this.props.object !== nextProps.object ||
++      this.props.expandedNodes !== nextProps.expandedNodes ||
+       this.props.filterText !== nextProps.filterText ||
+       (this.props.targetSearchResult !== nextProps.targetSearchResult &&
+         nextProps.targetSearchResult !== null)
+diff --git a/devtools/client/netmonitor/src/components/request-details/RequestPanel.js b/devtools/client/netmonitor/src/components/request-details/RequestPanel.js
+index 1aebacb6d433..107150d15a8d 100644
+--- a/devtools/client/netmonitor/src/components/request-details/RequestPanel.js
++++ b/devtools/client/netmonitor/src/components/request-details/RequestPanel.js
+@@ -10,6 +10,7 @@ const {
+ } = require("resource://devtools/client/shared/vendor/react.mjs");
+ const dom = require("resource://devtools/client/shared/vendor/react-dom-factories.js");
+ const PropTypes = require("resource://devtools/client/shared/vendor/react-prop-types.mjs");
++const FluentReact = require("resource://devtools/client/shared/vendor/fluent-react.js");
+ const {
+   connect,
+ } = require("resource://devtools/client/shared/vendor/react-redux.js");
+@@ -32,6 +33,13 @@ const {
+ } = require("resource://devtools/client/netmonitor/src/utils/request-utils.js");
+ const Actions = require("resource://devtools/client/netmonitor/src/actions/index.js");
+ 
++loader.lazyRequireGetter(
++  this,
++  "copyString",
++  "resource://devtools/shared/platform/clipboard.js",
++  true
++);
++
+ // Components
+ const PropertiesView = createFactory(
+   require("resource://devtools/client/netmonitor/src/components/request-details/PropertiesView.js")
+@@ -39,6 +47,9 @@ const PropertiesView = createFactory(
+ const SearchBox = createFactory(
+   require("resource://devtools/client/shared/components/SearchBox.js")
+ );
++const TreeViewClass = ChromeUtils.importESModule(
++  "resource://devtools/client/shared/components/tree/TreeView.mjs"
++).default;
+ 
+ loader.lazyGetter(this, "SourcePreview", function () {
+   return createFactory(
+@@ -46,7 +57,7 @@ loader.lazyGetter(this, "SourcePreview", function () {
+   );
+ });
+ 
+-const { div, input, label, span, h2 } = dom;
++const { button, div, input, label, span, h2 } = dom;
+ 
+ const JSON_SCOPE_NAME = L10N.getStr("jsonScopeName");
+ const REQUEST_EMPTY_TEXT = L10N.getStr("paramsNoPayloadText");
+@@ -64,6 +75,7 @@ class RequestPanel extends Component {
+   static get propTypes() {
+     return {
+       connector: PropTypes.object.isRequired,
++      getString: PropTypes.func.isRequired,
+       openLink: PropTypes.func,
+       request: PropTypes.object.isRequired,
+       updateRequest: PropTypes.func.isRequired,
+@@ -75,6 +87,7 @@ class RequestPanel extends Component {
+     super(props);
+     this.state = {
+       filterText: "",
++      expandedNodes: null,
+       rawRequestPayloadDisplayed: !!props.targetSearchResult,
+     };
+ 
+@@ -104,6 +117,10 @@ class RequestPanel extends Component {
+         rawRequestPayloadDisplayed: !!nextProps.targetSearchResult,
+       });
+     }
++
++    if (nextProps.request.id !== this.props.request.id) {
++      this.setState({ expandedNodes: null });
++    }
+   }
+ 
+   /**
+@@ -117,6 +134,7 @@ class RequestPanel extends Component {
+     return (
+       this.props.request !== nextProps.request ||
+       this.state.filterText !== nextState.filterText ||
++      this.state.expandedNodes !== nextState.expandedNodes ||
+       this.state.rawRequestPayloadDisplayed !==
+         nextState.rawRequestPayloadDisplayed ||
+       this.props.targetSearchResult !== nextProps.targetSearchResult
+@@ -190,20 +208,82 @@ class RequestPanel extends Component {
+     return component(componentProps);
+   }
+ 
++  renderPayloadActions(postData, jsonPayload) {
++    const { getString } = this.props;
++    const actionButton = (className, title, onClick) =>
++      button(
++        {
++          className: `devtools-button ${className}`,
++          onClick,
++          type: "button",
++        },
++        title
++      );
++
++    return div(
++      { className: "request-payload-actions" },
++      actionButton(
++        "request-payload-copy",
++        getString("netmonitor-payload-copy-payload"),
++        () => copyString(postData)
++      ),
++      jsonPayload &&
++        actionButton(
++          "request-payload-copy-json",
++          getString("netmonitor-payload-copy-json"),
++          () => copyString(JSON.stringify(jsonPayload, null, 2))
++        ),
++      jsonPayload &&
++        actionButton(
++          "request-payload-expand-all",
++          getString("netmonitor-payload-expand-all"),
++          () =>
++            this.setState({
++              expandedNodes: TreeViewClass.getExpandedNodes(jsonPayload),
++            })
++        ),
++      jsonPayload &&
++        actionButton(
++          "request-payload-collapse-all",
++          getString("netmonitor-payload-collapse-all"),
++          () => this.setState({ expandedNodes: new Set() })
++        )
++    );
++  }
++
++  getEmptyNotice(formDataSections, postData) {
++    if (formDataSections?.length) {
++      return null;
++    }
++    if (postData === null) {
++      return this.props.getString(
++        "netmonitor-payload-no-body",
++        null,
++        REQUEST_EMPTY_TEXT
++      );
++    }
++    if (postData === "") {
++      return this.props.getString("netmonitor-payload-empty-body");
++    }
++    return null;
++  }
++
+   render() {
+-    const { request, targetSearchResult } = this.props;
+-    const { filterText, rawRequestPayloadDisplayed } = this.state;
++    const { getString, request, targetSearchResult } = this.props;
++    const { expandedNodes, filterText, rawRequestPayloadDisplayed } =
++      this.state;
+     const { formDataSections, mimeType, requestPostData, url } = request;
+     const postData = requestPostData ? requestPostData.postData?.text : null;
+-
+-    if ((!formDataSections || formDataSections.length === 0) && !postData) {
+-      return div({ className: "empty-notice" }, REQUEST_EMPTY_TEXT);
++    const emptyNotice = this.getEmptyNotice(formDataSections, postData);
++    if (emptyNotice) {
++      return div({ className: "empty-notice" }, emptyNotice);
+     }
+ 
+     let component;
+     let componentProps;
+     let requestPayloadLabel = REQUEST_POST_PAYLOAD;
+     let hasFormattedDisplay = false;
++    let jsonPayload;
+ 
+     let error;
+ 
+@@ -226,8 +306,16 @@ class RequestPanel extends Component {
+ 
+     // Check if the request post data has been truncated from the backend,
+     // in which case no parse should be attempted.
+-    if (postData && limit > 0 && limit <= postData.length) {
+-      error = REQUEST_TRUNCATED;
++    if (
++      postData &&
++      limit > 0 &&
++      requestPostData.postData.size > postData.length
++    ) {
++      error = getString(
++        "netmonitor-payload-truncated",
++        null,
++        REQUEST_TRUNCATED
++      );
+     }
+     if (formDataSections && formDataSections.length === 0 && postData) {
+       if (!error) {
+@@ -238,9 +326,11 @@ class RequestPanel extends Component {
+         if (strippedChars) {
+           hasFormattedDisplay = false;
+         } else if (json) {
++          jsonPayload = sortObjectKeys(json);
+           component = PropertiesView;
+           componentProps = {
+-            object: sortObjectKeys(json),
++            object: jsonPayload,
++            expandedNodes,
+             filterText,
+             targetSearchResult,
+             defaultSelectFirstNode: false,
+@@ -276,7 +366,8 @@ class RequestPanel extends Component {
+           type: "filter",
+           onChange: text => this.setState({ filterText: text }),
+           placeholder: REQUEST_FILTER_TEXT,
+-        })
++        }),
++        this.renderPayloadActions(postData, jsonPayload)
+       ),
+       h2({ className: "data-header", role: "heading" }, [
+         span(
+@@ -298,7 +389,9 @@ class RequestPanel extends Component {
+   }
+ }
+ 
+-module.exports = connect(null, dispatch => ({
+-  updateRequest: (id, data, batch) =>
+-    dispatch(Actions.updateRequest(id, data, batch)),
+-}))(RequestPanel);
++module.exports = FluentReact.withLocalization(
++  connect(null, dispatch => ({
++    updateRequest: (id, data, batch) =>
++      dispatch(Actions.updateRequest(id, data, batch)),
++  }))(RequestPanel)
++);
+diff --git a/devtools/client/netmonitor/test/browser_net_offline_mode.js b/devtools/client/netmonitor/test/browser_net_offline_mode.js
+index ebc2e6b5764c..ee6752e4b84a 100644
+--- a/devtools/client/netmonitor/test/browser_net_offline_mode.js
++++ b/devtools/client/netmonitor/test/browser_net_offline_mode.js
+@@ -13,6 +13,7 @@ const {
+ 
+ add_task(async function () {
+   await pushPref("devtools.cache.disabled", true);
++  await pushPref("devtools.netmonitor.bodyLimit", 64);
+ 
+   const { tab, monitor, toolbox } = await initNetMonitor(HTTPS_CUSTOM_GET_URL, {
+     requestCount: 1,
+@@ -20,7 +21,9 @@ add_task(async function () {
+   await selectThrottle(monitor, PROFILE_CONSTANTS.OFFLINE);
+   assertCurrentThrottleSelected(monitor, PROFILE_CONSTANTS.OFFLINE);
+ 
+-  const offlineEventFired = SpecialPowers.spawn(
++  await testOfflineRequestBodies(tab, monitor);
++
++  const offlineEventFired = await SpecialPowers.spawn(
+     tab.linkedBrowser,
+     [],
+     async function () {
+@@ -47,6 +50,130 @@ add_task(async function () {
+   await teardown(monitor);
+ });
+ 
++async function testOfflineRequestBodies(tab, monitor) {
++  const { connector, document, store, windowRequire } = monitor.panelWin;
++  const Actions = windowRequire("devtools/client/netmonitor/src/actions/index");
++  const { getDisplayedRequests } = windowRequire(
++    "devtools/client/netmonitor/src/selectors/index"
++  );
++  store.dispatch(Actions.clearRequests({ isExplicitClear: true }));
++
++  const requestsDone = waitForNetworkEvents(monitor, 5, {
++    expectedEventTimings: 0,
++  });
++  await SpecialPowers.spawn(
++    tab.linkedBrowser,
++    [HTTPS_CUSTOM_GET_URL],
++    async baseURL => {
++      const requests = [
++        {
++          name: "json",
++          method: "POST",
++          headers: { "Content-Type": "application/json" },
++          body: JSON.stringify({ cobalt: { offline: true }, count: 2 }),
++        },
++        {
++          name: "form",
++          method: "POST",
++          headers: { "Content-Type": "application/x-www-form-urlencoded" },
++          body: new content.URLSearchParams({ alpha: "one", beta: "two" }),
++        },
++        { name: "empty", method: "POST", body: "" },
++        { name: "large", method: "PATCH", body: "x".repeat(256) },
++        { name: "get", method: "GET" },
++      ];
++
++      await Promise.all(
++        requests.map(({ name, ...options }) =>
++          content
++            .fetch(`${baseURL}?cobalt-offline=${name}`, options)
++            .catch(() => undefined)
++        )
++      );
++    }
++  );
++  await requestsDone;
++
++  const requests = getDisplayedRequests(store.getState()).filter(request =>
++    request.url.includes("cobalt-offline=")
++  );
++  is(requests.length, 5, "All offline requests are visible");
++
++  const byName = new Map(
++    requests.map(request => [
++      new URL(request.url).searchParams.get("cobalt-offline"),
++      request,
++    ])
++  );
++  const expectedBodies = new Map([
++    ["json", JSON.stringify({ cobalt: { offline: true }, count: 2 })],
++    ["form", "alpha=one&beta=two"],
++    ["empty", ""],
++    ["large", "x".repeat(64)],
++  ]);
++
++  for (const [name, expectedBody] of expectedBodies) {
++    const request = byName.get(name);
++    const requestPostData = await connector.requestData(
++      request.id,
++      "requestPostData"
++    );
++    is(
++      requestPostData.postData.text,
++      expectedBody,
++      `The ${name} offline request body was captured`
++    );
++    ok(!request.status, `The ${name} request has no response status`);
++    ok(
++      request.totalTime === undefined && !request.eventTimingsAvailable,
++      `The ${name} request has no invented timings`
++    );
++    ok(
++      !request.responseContentAvailable,
++      `The ${name} request has no invented response body`
++    );
++  }
++
++  is(
++    (await connector.requestData(byName.get("large").id, "requestPostData"))
++      .postData.size,
++    256,
++    "The original size of a truncated body is retained"
++  );
++  ok(
++    !byName.get("get").requestPostDataAvailable,
++    "The offline GET has no request body update"
++  );
++
++  const jsonIndex = requests.findIndex(
++    request => request === byName.get("json")
++  );
++  EventUtils.sendMouseEvent(
++    { type: "mousedown" },
++    document.querySelectorAll(".request-list-item")[jsonIndex]
++  );
++  clickOnSidebarTab(document, "request");
++  await waitForDOM(document, ".request-payload-copy-json");
++  is(
++    document.querySelector("#request-tab").textContent,
++    "Payload",
++    "The request details tab is labeled Payload"
++  );
++  ok(
++    document.querySelector(".request-summary-status.failed"),
++    "The summary identifies the failed request"
++  );
++  ok(
++    document.querySelector(".request-payload-expand-all"),
++    "Expand and collapse controls are visible for JSON"
++  );
++
++  await waitForClipboardPromise(
++    () => document.querySelector(".request-payload-copy-json").click(),
++    JSON.stringify({ cobalt: { offline: true }, count: 2 }, null, 2)
++  );
++}
++
+ function assertCurrentThrottleSelected(monitor, expectedProfile) {
+   const doc = monitor.panelWin.document;
+   is(
+diff --git a/devtools/client/netmonitor/test/browser_net_post-data-json-payloads.js b/devtools/client/netmonitor/test/browser_net_post-data-json-payloads.js
+index 899d9b858746..0abb9b1b89d7 100644
+--- a/devtools/client/netmonitor/test/browser_net_post-data-json-payloads.js
++++ b/devtools/client/netmonitor/test/browser_net_post-data-json-payloads.js
+@@ -67,6 +67,25 @@ add_task(async function () {
+   is(labels[0].textContent, "a", "The JSON var name was incorrect.");
+   is(values[0].textContent, "1", "The JSON var value was incorrect.");
+ 
++  const rawPayload = '{"a":1,"nested":{"b":2}}';
++  const formattedPayload = JSON.stringify({ a: 1, nested: { b: 2 } }, null, 2);
++  await waitForClipboardPromise(
++    () => tabpanel.querySelector(".request-payload-copy").click(),
++    rawPayload
++  );
++  await waitForClipboardPromise(
++    () => tabpanel.querySelector(".request-payload-copy-json").click(),
++    formattedPayload
++  );
++
++  const collapseAll = tabpanel.querySelector(".request-payload-collapse-all");
++  collapseAll.click();
++  await waitUntil(() => tabpanel.querySelectorAll("tr.treeRow").length === 2);
++  const expandAll = tabpanel.querySelector(".request-payload-expand-all");
++  expandAll.focus();
++  EventUtils.synthesizeKey("KEY_Enter");
++  await waitUntil(() => tabpanel.querySelectorAll("tr.treeRow").length === 3);
++
+   // Toggle the raw data display. This should hide the formatted display.
+   waitForContent = waitForDOM(document, "#request-panel .cm-content");
+   const rawDataToggle = document.querySelector(
+@@ -97,7 +116,7 @@ add_task(async function () {
+     "The request post data doesn't have the indended visibility."
+   );
+   ok(
+-    getCodeMirrorValue(monitor).includes('{"a":1}'),
++    getCodeMirrorValue(monitor).includes(rawPayload),
+     "The text shown in the source editor is incorrect."
+   );
+ 
+diff --git a/devtools/client/netmonitor/test/html_post-json-test-page.html b/devtools/client/netmonitor/test/html_post-json-test-page.html
+index bf354f5e01bf..5d772dbc190a 100644
+--- a/devtools/client/netmonitor/test/html_post-json-test-page.html
++++ b/devtools/client/netmonitor/test/html_post-json-test-page.html
+@@ -34,7 +34,10 @@
+       }
+ 
+       async function performRequests() {
+-        await post("sjs_simple-test-server.sjs", JSON.stringify({a: 1}));
++        await post(
++          "sjs_simple-test-server.sjs",
++          JSON.stringify({ a: 1, nested: { b: 2 } })
++        );
+       }
+ 
+       async function performLargePostDataRequest() {
+diff --git a/devtools/client/shared/components/tabs/Tabs.css b/devtools/client/shared/components/tabs/Tabs.css
+index 7d36a75db1f5..2676a86aa5f5 100644
+--- a/devtools/client/shared/components/tabs/Tabs.css
++++ b/devtools/client/shared/components/tabs/Tabs.css
+@@ -79,6 +79,17 @@ div[hidetabs="true"] .tabs .tabs-navigation {
+   }
+ }
+ 
++@media -moz-pref("cobalt.ui.enabled") {
++  .tabs .tabs-menu-item.is-active::after {
++    content: "";
++    position: absolute;
++    inset-block-end: 0;
++    inset-inline: 8px;
++    height: 2px;
++    background: var(--theme-selected-activity-color);
++  }
++}
++
+ .tabs .tabs-menu-item:hover:active:not(.is-active) {
+   background-color: var(--theme-toolbar-hover-active);
+ }
+diff --git a/devtools/client/themes/variables.css b/devtools/client/themes/variables.css
+index 6432dc86dac6..e378c071178e 100644
+--- a/devtools/client/themes/variables.css
++++ b/devtools/client/themes/variables.css
+@@ -55,6 +55,9 @@
+    * should improve keyboard navigation usability. */
+   --theme-focus-outline-color: var(--blue-50);
+   --theme-focus-textinput-outline-color: var(--theme-focus-outline-color);
++  --theme-activity-color: var(--theme-focus-outline-color);
++  --theme-selected-activity-color: var(--theme-activity-color);
++  --theme-recording-activity-color: var(--theme-activity-color);
+   --theme-focus-outline-size: 2px;
+   --theme-focus-outline: var(--theme-focus-outline-size) solid var(--theme-focus-outline-color);
+   --theme-outline-offset: 0px;
+@@ -367,6 +370,9 @@
+ 
+     --theme-focus-outline-color: CanvasText;
+     --theme-focus-textinput-outline-color: SelectedItem;
++    --theme-activity-color: CanvasText;
++    --theme-selected-activity-color: SelectedItemText;
++    --theme-recording-activity-color: ButtonText;
+     --theme-icon-color: ButtonText;
+     --theme-icon-hover-color: SelectedItem;
+     /* We don't want dimmed colors in high Contrast Mode, use the same colors as non-dimmed icons */
+@@ -396,3 +402,98 @@
+     --theme-contrast-border: SelectedItem;
+   }
+ }
++
++@media -moz-pref("cobalt.ui.enabled") and (not (forced-colors)) {
++  :root {
++    --theme-focus-outline-color: light-dark(#2368bd, #78b4f2);
++    --theme-focus-textinput-outline-color: var(--theme-focus-outline-color);
++    --theme-body-background: light-dark(#f8fafc, #17202b);
++    --theme-body-emphasized-background: light-dark(#eef3f8, #202c3a);
++    --theme-body-alternate-emphasized-background: light-dark(#e7eef6, #263447);
++    --theme-sidebar-background: light-dark(#f2f6fa, #131b25);
++    --theme-tab-toolbar-background: light-dark(#e7edf4, #111923);
++    --theme-toolbar-background: light-dark(#edf2f7, #18232f);
++    --theme-toolbar-alternate-background: light-dark(#f4f7fa, #1d2937);
++    --theme-toolbar-color: light-dark(#1b293a, #dce7f3);
++    --theme-toolbar-selected-color: light-dark(#175ea8, #82bff5);
++    --theme-toolbar-background-hover: light-dark(#dce6f0, #273647);
++    --theme-toolbar-hover: light-dark(#dce6f0, #273647);
++    --theme-toolbar-alternate-hover: light-dark(#d6e1ec, #2d3d50);
++    --theme-toolbar-hover-active: light-dark(#cfdeeb, #34475c);
++    --theme-toolbar-separator: light-dark(#b8c5d3, #3d4e62);
++    --toolbarbutton-background: light-dark(#e3eaf2, #283747);
++    --toolbarbutton-hover-background: light-dark(#d2deea, #35485d);
++    --toolbarbutton-hover-color: light-dark(#172235, #eef4fb);
++    --theme-selection-background: light-dark(#dce9f7, #263c55);
++    --theme-selection-background-hover: light-dark(#dce9f7, #27384b);
++    --theme-selection-focus-background: light-dark(#cbdced, #33475d);
++    --theme-selection-color: light-dark(#172235, #edf4fb);
++    --theme-splitter-color: light-dark(#bdc9d5, #405166);
++    --theme-emphasized-splitter-color: light-dark(#9eafc0, #53677d);
++    --theme-emphasized-splitter-color-hover: light-dark(#2368bd, #78b4f2);
++    --theme-body-color: light-dark(#26374a, #c6d4e2);
++    --theme-text-color-alt: light-dark(#52677d, #91a4b9);
++    --theme-text-color-inactive: light-dark(#64778a, #8296aa);
++    --theme-text-color-strong: light-dark(#111b28, #edf4fb);
++    --theme-link-color: light-dark(#175ea8, #75b6f2);
++    --theme-internal-link-color: light-dark(#174f8a, #8cc7f8);
++    --theme-highlight-green: light-dark(#147a73, #54c5b8);
++    --theme-highlight-blue: light-dark(#2368bd, #78b4f2);
++    --theme-highlight-purple: light-dark(#665a96, #b1a4dc);
++    --theme-highlight-red: light-dark(#a53c48, #f08a93);
++    --theme-highlight-yellow: light-dark(#8a670f, #e4c36b);
++    --theme-highlight-orange: light-dark(#99622d, #dfa369);
++    --theme-highlight-pink: light-dark(#8f536e, #d99ab4);
++    --theme-popup-background: light-dark(#ffffff, #253345);
++    --theme-popup-color: light-dark(#172235, #edf4fb);
++    --theme-popup-border-color: light-dark(#aebdcc, #50647b);
++    --theme-select-background: light-dark(#e1e9f1, #304156);
++    --theme-select-color: light-dark(#172235, #edf4fb);
++    --table-zebra-background: light-dark(rgb(35 104 189 / 4%), rgb(255 255 255 / 3%));
++  }
++}
++
++@media -moz-pref("cobalt.ui.enabled") and -moz-pref("cobalt.ui.system-accent.enabled") and (not (forced-colors)) {
++  :root {
++    --theme-focus-outline-color: AccentColor;
++    --theme-focus-textinput-outline-color: AccentColor;
++    --theme-activity-color: AccentColor;
++    --theme-selected-activity-color: AccentColor;
++    --theme-recording-activity-color: AccentColor;
++    --theme-body-background: Canvas;
++    --theme-body-emphasized-background: color-mix(in srgb, ButtonFace 88%, Canvas);
++    --theme-body-alternate-emphasized-background: ButtonFace;
++    --theme-sidebar-background: Canvas;
++    --theme-tab-toolbar-background: ButtonFace;
++    --theme-toolbar-background: ButtonFace;
++    --theme-toolbar-alternate-background: color-mix(in srgb, ButtonFace 90%, Canvas);
++    --theme-toolbar-color: ButtonText;
++    --theme-toolbar-selected-color: AccentColor;
++    --theme-toolbar-background-hover: color-mix(in srgb, AccentColor 12%, ButtonFace);
++    --theme-toolbar-hover: color-mix(in srgb, AccentColor 12%, ButtonFace);
++    --theme-toolbar-alternate-hover: color-mix(in srgb, AccentColor 16%, ButtonFace);
++    --theme-toolbar-hover-active: color-mix(in srgb, AccentColor 22%, ButtonFace);
++    --theme-toolbar-separator: ButtonBorder;
++    --toolbarbutton-background: ButtonFace;
++    --toolbarbutton-hover-background: color-mix(in srgb, AccentColor 16%, ButtonFace);
++    --toolbarbutton-hover-color: ButtonText;
++    --theme-selection-background: AccentColor;
++    --theme-selection-background-hover: color-mix(in srgb, AccentColor 14%, Canvas);
++    --theme-selection-focus-background: AccentColor;
++    --theme-selection-color: AccentColorText;
++    --theme-splitter-color: ButtonBorder;
++    --theme-emphasized-splitter-color: color-mix(in srgb, AccentColor 38%, ButtonBorder);
++    --theme-emphasized-splitter-color-hover: AccentColor;
++    --theme-body-color: CanvasText;
++    --theme-text-color-strong: CanvasText;
++    --theme-link-color: AccentColor;
++    --theme-internal-link-color: AccentColor;
++    --theme-highlight-blue: AccentColor;
++    --theme-popup-background: Canvas;
++    --theme-popup-color: CanvasText;
++    --theme-popup-border-color: ButtonBorder;
++    --theme-select-background: ButtonFace;
++    --theme-select-color: ButtonText;
++    --table-zebra-background: color-mix(in srgb, AccentColor 4%, Canvas);
++  }
++}
+diff --git a/devtools/server/actors/network-monitor/network-event-actor.js b/devtools/server/actors/network-monitor/network-event-actor.js
+index b82c58c8eb48..0342f039a9bf 100644
+--- a/devtools/server/actors/network-monitor/network-event-actor.js
++++ b/devtools/server/actors/network-monitor/network-event-actor.js
+@@ -320,10 +320,10 @@ class NetworkEventActor extends Actor {
+    *         The response packet - network POST data.
+    */
+   getRequestPostData() {
+-    let postDataText;
+-    if (this._request.postData.text) {
++    let postDataText = this._request.postData.text;
++    if (postDataText) {
+       // Create a long string actor for the postData text if needed.
+-      postDataText = this._createLongStringActor(this._request.postData.text);
++      postDataText = this._createLongStringActor(postDataText);
+     }
+ 
+     return {
+diff --git a/devtools/shared/network-observer/NetworkObserver.sys.mjs b/devtools/shared/network-observer/NetworkObserver.sys.mjs
+index d63ee196d39b..da77030db7a4 100644
+--- a/devtools/shared/network-observer/NetworkObserver.sys.mjs
++++ b/devtools/shared/network-observer/NetworkObserver.sys.mjs
+@@ -183,6 +183,12 @@ export class NetworkObserver {
+    * @type {ChannelMap}
+    */
+   #openRequests = new lazy.ChannelMap();
++  /**
++   * Request bodies captured before a content-process channel can fail opening.
++   *
++   * @type {ChannelMap}
++   */
++  #pendingRequestBodies = new lazy.ChannelMap();
+   /**
+    * The maximum size (in bytes) of the individual request and response bodies to be stored.
+    *
+@@ -288,6 +294,10 @@ export class NetworkObserver {
+ 
+       Services.obs.addObserver(this.#httpStopRequest, "http-on-stop-request");
+     } else {
++      Services.obs.addObserver(
++        this.#httpModifyExaminer,
++        "http-on-modify-request"
++      );
+       Services.obs.addObserver(
+         this.#httpFailedOpening,
+         "http-on-failed-opening-request"
+@@ -477,6 +487,9 @@ export class NetworkObserver {
+           extension,
+         });
+       }
++
++      this.#prepareRequestBody(httpActivity);
++      this.#sendRequestBody(httpActivity);
+     }
+   );
+ 
+@@ -579,7 +592,7 @@ export class NetworkObserver {
+         this.#handleFailedOpeningRequest(httpActivity);
+       }
+ 
+-      if (httpActivity.owner) {
++      if (httpActivity.owner && !blockedOrFailed) {
+         httpActivity.owner.addResponseStart({
+           channel: httpActivity.channel,
+           fromCache: httpActivity.fromCache || httpActivity.fromServiceWorker,
+@@ -652,6 +665,15 @@ export class NetworkObserver {
+     this.#createNetworkEvent(httpActivity, {
+       blockedReason,
+     });
++
++    const pendingBody = this.#pendingRequestBodies.get(channel);
++    if (pendingBody && !httpActivity.discardRequestBody) {
++      httpActivity.sentBody = pendingBody.data;
++    }
++    this.#pendingRequestBodies.delete(channel);
++
++    this.#prepareRequestBody(httpActivity);
++    this.#sendRequestBody(httpActivity);
+   }
+ 
+   /**
+@@ -663,17 +685,30 @@ export class NetworkObserver {
+    * @returns void
+    */
+   #httpModifyExaminer = DevToolsInfaillibleUtils.makeInfallible(subject => {
+-    const throttler = this.#getThrottler();
+-    if (throttler) {
+-      const channel = subject.QueryInterface(Ci.nsIHttpChannel);
+-      if (this.#ignoreChannelFunction(channel)) {
+-        return;
++    const channel = subject.QueryInterface(Ci.nsIHttpChannel);
++    if (this.#ignoreChannelFunction(channel)) {
++      return;
++    }
++    logPlatformEvent("http-on-modify-request", channel);
++
++    if (Services.appinfo.processType == Ci.nsIXULRuntime.PROCESS_TYPE_CONTENT) {
++      if (this.#saveRequestAndResponseBodies) {
++        const pendingBody = lazy.NetworkHelper.readPostDataFromRequest(
++          channel,
++          lazy.NetworkUtils.getCharset(channel)
++        );
++        if (pendingBody && pendingBody.data !== null) {
++          this.#pendingRequestBodies.set(channel, pendingBody);
++        }
+       }
+-      logPlatformEvent("http-on-modify-request", channel);
++      return;
++    }
+ 
+-      // Read any request body here, before it is throttled.
+-      const httpActivity = this.#createOrGetActivityObject(channel);
+-      this.#prepareRequestBody(httpActivity);
++    const httpActivity = this.#createOrGetActivityObject(channel);
++    this.#prepareRequestBody(httpActivity);
++
++    const throttler = this.#getThrottler();
++    if (throttler) {
+       throttler.manageUpload(channel);
+     }
+   });
+@@ -1310,8 +1345,10 @@ export class NetworkObserver {
+       httpActivity.charset
+     );
+ 
+-    if (sentBody !== null) {
++    if (sentBody && sentBody.data !== null) {
+       httpActivity.sentBody = sentBody.data;
++    } else if (!["GET", "HEAD"].includes(httpActivity.channel.requestMethod)) {
++      httpActivity.sentBody = "";
+     }
+   }
+ 
+@@ -1359,6 +1396,7 @@ export class NetworkObserver {
+    */
+   clear() {
+     this.#openRequests.clear();
++    this.#pendingRequestBodies.clear();
+   }
+ 
+   /**
+@@ -1402,6 +1440,10 @@ export class NetworkObserver {
+         "http-on-before-connect"
+       );
+     } else {
++      Services.obs.removeObserver(
++        this.#httpModifyExaminer,
++        "http-on-modify-request"
++      );
+       Services.obs.removeObserver(
+         this.#httpFailedOpening,
+         "http-on-failed-opening-request"
+-- 
+2.55.0
+
