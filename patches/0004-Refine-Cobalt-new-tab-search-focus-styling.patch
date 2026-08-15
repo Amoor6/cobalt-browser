@@ -1,0 +1,60 @@
+From 04d9c43fa14bd4981947ce56329a6a05323487a6 Mon Sep 17 00:00:00 2001
+From: Amoor <amoor6navasartian@gmail.com>
+Date: Sat, 15 Aug 2026 11:11:37 +0330
+Subject: [PATCH] Refine Cobalt new tab search focus styling
+
+---
+ .../newtab/content-src/styles/_cobalt.scss    | 21 +++++--------------
+ 1 file changed, 5 insertions(+), 16 deletions(-)
+
+diff --git a/browser/extensions/newtab/content-src/styles/_cobalt.scss b/browser/extensions/newtab/content-src/styles/_cobalt.scss
+index fc2b380a93a6..7b7e0fc08616 100644
+--- a/browser/extensions/newtab/content-src/styles/_cobalt.scss
++++ b/browser/extensions/newtab/content-src/styles/_cobalt.scss
+@@ -8,6 +8,7 @@
+     --cobalt-newtab-accent: light-dark(#2368BD, #78B4F2);
+     --cobalt-newtab-accent-hover: light-dark(#18579F, #91C4F5);
+     --cobalt-newtab-border: light-dark(#B7C6D5, #3B4E64);
++    --cobalt-newtab-focus: light-dark(#2368BD, #78B4F2);
+     --newtab-background-color: light-dark(#EDF2F7, #111923);
+     --newtab-background-color-secondary: light-dark(#F8FAFC, #1B2735);
+     --newtab-primary-action-background: var(--cobalt-newtab-accent);
+@@ -46,23 +47,11 @@
+     }
+   }
+ 
+-  .search-wrapper .search-inner-wrapper {
+-    border-radius: var(--border-radius-small);
+-    box-shadow:
+-      0 12px 30px light-dark(rgb(23 34 53 / 12%), rgb(0 0 0 / 28%)),
+-      0 0 0 1px var(--cobalt-newtab-border);
+-
+-    &:focus-within {
+-      box-shadow:
+-        0 12px 30px light-dark(rgb(23 34 53 / 12%), rgb(0 0 0 / 28%)),
+-        0 0 0 2px var(--cobalt-newtab-accent);
+-    }
+-  }
+-
+   .search-wrapper content-search-handoff-ui {
+     --content-search-handoff-ui-background-color: var(--newtab-background-color-secondary);
+-    --content-search-handoff-ui-fakefocus-border-color: transparent;
+-    --content-search-handoff-ui-fakefocus-box-shadow-inner: transparent;
++    --content-search-handoff-ui-unfocused-border-color: var(--cobalt-newtab-border);
++    --content-search-handoff-ui-fakefocus-border-color: var(--cobalt-newtab-focus);
++    --content-search-handoff-ui-fakefocus-box-shadow-inner: color-mix(in srgb, var(--cobalt-newtab-focus) 18%, transparent);
+     --content-search-handoff-ui-fakefocus-box-shadow-outer: transparent;
+   }
+ 
+@@ -102,7 +91,7 @@
+   :root {
+     --cobalt-newtab-accent: AccentColor;
+     --cobalt-newtab-accent-hover: color-mix(in srgb, AccentColor 88%, CanvasText);
+-    --cobalt-newtab-border: color-mix(in srgb, AccentColor 30%, ButtonBorder);
++    --cobalt-newtab-border: color-mix(in srgb, CanvasText 18%, transparent);
+     --newtab-background-color: Canvas;
+     --newtab-background-color-secondary: color-mix(in srgb, ButtonFace 92%, transparent);
+     --newtab-background-card: color-mix(in srgb, ButtonFace 86%, transparent);
+-- 
+2.55.0
+
