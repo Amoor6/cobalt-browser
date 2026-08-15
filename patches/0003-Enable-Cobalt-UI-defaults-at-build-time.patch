@@ -1,0 +1,50 @@
+From 1f5c4366e6bde122c2953f5c652826685b72dab1 Mon Sep 17 00:00:00 2001
+From: Amoor <amoor6navasartian@gmail.com>
+Date: Sat, 15 Aug 2026 10:59:12 +0330
+Subject: [PATCH] Enable Cobalt UI defaults at build time
+
+---
+ browser/app/profile/firefox.js | 12 +++++++++---
+ browser/moz.configure          |  3 +++
+ 2 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
+index 8ece314a11e2..add0edafe121 100644
+--- a/browser/app/profile/firefox.js
++++ b/browser/app/profile/firefox.js
+@@ -3704,9 +3704,15 @@ pref("toolkit.rust-components.logging.internal-level", "Warn");
+ // Settings Redesign 2025 prefs
+ pref("browser.settings-redesign.enabled", true);
+ 
+-pref("cobalt.ui.enabled", false);
+-pref("cobalt.ui.system-accent.enabled", false);
+-pref("cobalt.ui.wallpaper.enabled", false);
++#ifdef MOZ_COBALT
++  pref("cobalt.ui.enabled", true);
++  pref("cobalt.ui.system-accent.enabled", true);
++  pref("cobalt.ui.wallpaper.enabled", true);
++#else
++  pref("cobalt.ui.enabled", false);
++  pref("cobalt.ui.system-accent.enabled", false);
++  pref("cobalt.ui.wallpaper.enabled", false);
++#endif
+ 
+ // A preference that will be locked to reflect whether this build has support
+ // for XDG Config Home handling. Mostly used to be able to keep tests around
+diff --git a/browser/moz.configure b/browser/moz.configure
+index 017c4e0b4918..62c0ccb2c1c7 100644
+--- a/browser/moz.configure
++++ b/browser/moz.configure
+@@ -13,6 +13,9 @@ imply_option("MOZ_PROFILE_MIGRATOR", True)
+ 
+ option("--enable-cobalt", help="Enable Cobalt browser identity")
+ 
++set_config("MOZ_COBALT", True, when="--enable-cobalt")
++set_define("MOZ_COBALT", True, when="--enable-cobalt")
++
+ 
+ @depends("--enable-cobalt")
+ def not_cobalt(value):
+-- 
+2.55.0
+
